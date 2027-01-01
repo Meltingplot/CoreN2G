@@ -23,9 +23,9 @@
 namespace AnalogOut
 {
 	// Choose the prescaler and the TOP value of a TC. Return the prescaler register value.
-	static uint32_t ChooseTcPrescaler(unsigned int output, PwmFrequency freq, uint32_t& top) noexcept
+	static uint32_t ChooseTcPrescaler(unsigned int output, uint32_t milliHz, uint32_t& top) noexcept
 	{
-		const uint32_t prescaler = Timers::ChoosePrescaler((uint32_t)freq, 16, top);
+		const uint32_t prescaler = Timers::ChoosePrescaler(milliHz, 16, top);
 		if (output == 0)
 		{
 			// We need to use CC0 for the compare output, so we can't use it to define TOP. We will get a lower frequency than requested.
@@ -36,23 +36,23 @@ namespace AnalogOut
 	}
 
 	// Write PWM to the specified TC device. 'output' may be 0 or 1.
-	static bool AnalogWriteTc(Pin pin, unsigned int device, unsigned int output, GpioPinFunction peri, float val, PwmFrequency freq) noexcept
+	static bool AnalogWriteTc(Pin pin, unsigned int device, unsigned int output, GpioPinFunction peri, float val, uint32_t milliHz) noexcept
 	{
-		static uint16_t tcFreq[Timers::NumTcDevices] = { 0 };
+		static uint32_t tcFreq[Timers::NumTcDevices] = { 0 };
 		static uint32_t tcTop[Timers::NumTcDevices] = { 0 };
 
 		if (device < Timers::NumTcDevices)
 		{
-			if (freq == 0)
+			if (milliHz == 0)
 			{
-				tcFreq[device] = freq;
+				tcFreq[device] = milliHz;
 				return false;
 			}
 
 			volatile Tc * const tcdev = Timers::TcDevices[device];
-			if (freq != tcFreq[device])
+			if (milliHz != tcFreq[device])
 			{
-				const uint32_t prescaler = ChooseTcPrescaler(output, freq, tcTop[device]);
+				const uint32_t prescaler = ChooseTcPrescaler(output, milliHz, tcTop[device]);
 				const uint32_t cc = Timers::ConvertRange(val, tcTop[device]);
 
 				if (tcFreq[device] == 0)
@@ -86,7 +86,7 @@ namespace AnalogOut
 				tcdev->COUNT16.CCBUF[output].bit.CCBUF = cc;
 				hri_tc_set_CTRLA_ENABLE_bit(tcdev);
 				tcdev->COUNT16.CTRLBSET.reg = TC_CTRLBSET_CMD_RETRIGGER;
-				tcFreq[device] = freq;
+				tcFreq[device] = milliHz;
 			}
 			else
 			{
@@ -104,24 +104,24 @@ namespace AnalogOut
 
 	// Write PWM to the specified TCC device. 'output' may be 0..5.]
 	// If 'bipolar' is true then 'output must be 0, and we invert output 0 but no other outputs.
-	static bool AnalogWriteTcc(Pin pin, unsigned int device, unsigned int output, GpioPinFunction peri, float val, PwmFrequency freq, bool bipolar) noexcept
+	static bool AnalogWriteTcc(Pin pin, unsigned int device, unsigned int output, GpioPinFunction peri, float val, uint32_t milliHz, bool bipolar) noexcept
 	{
-		static uint16_t tccFreq[Timers::NumTccDevices] = { 0 };
+		static uint32_t tccFreq[Timers::NumTccDevices] = { 0 };
 		static uint32_t tccTop[Timers::NumTccDevices] = { 0 };
 
 		if (device < Timers::NumTccDevices)
 		{
-			if (freq == 0)
+			if (milliHz == 0)
 			{
-				tccFreq[device] = freq;
+				tccFreq[device] = milliHz;
 				return false;
 			}
 
 			volatile Tcc * const tccdev = Timers::TccDevices[device];
 			const unsigned int outputToUse = output % Timers::TccNumChannels[device];		// some TCCs have more outputs than compare channels, so we can't always use the compare channel that corresponds to the output
-			if (freq != tccFreq[device])
+			if (milliHz != tccFreq[device])
 			{
-				const uint32_t prescaler = Timers::ChoosePrescaler((uint32_t)freq, Timers::TccCounterBits[device], tccTop[device]);
+				const uint32_t prescaler = Timers::ChoosePrescaler(milliHz, Timers::TccCounterBits[device], tccTop[device]);
 				const uint32_t cc = Timers::ConvertRange(val, tccTop[device]);
 
 				if (tccFreq[device] == 0)
@@ -155,7 +155,7 @@ namespace AnalogOut
 
 				hri_tcc_set_CTRLA_ENABLE_bit(tccdev);
 				tccdev->CTRLBSET.reg = TCC_CTRLBSET_CMD_RETRIGGER;							// if we don't do this then there is a delay before PWM starts
-				tccFreq[device] = freq;
+				tccFreq[device] = milliHz;
 			}
 			else
 			{
@@ -177,21 +177,21 @@ void AnalogOut::Init() noexcept
 	// Nothing to do yet
 }
 
-// Return the frequency in Hz that the specified pin really produces when Write is asked for 'freq', or zero if the pin doesn't support PWM
-float AnalogOut::GetActualFrequency(Pin pin, PwmFrequency freq) noexcept
+// Return the frequency in Hz that the specified pin really produces when WriteMilliHz is asked for 'milliHz', or zero if the pin doesn't support PWM
+float AnalogOut::GetActualFrequencyMilliHz(Pin pin, uint32_t milliHz) noexcept
 {
 	const PinDescriptionBase * const pd = AppGetPinDescription(pin);
-	if (pd != nullptr && freq != 0)
+	if (pd != nullptr && milliHz != 0)
 	{
 		uint32_t top;
 		if (pd->tc != TcOutput::none && GetDeviceNumber(pd->tc) < Timers::NumTcDevices)
 		{
-			const uint32_t prescaler = ChooseTcPrescaler(GetOutputNumber(pd->tc), freq, top);
+			const uint32_t prescaler = ChooseTcPrescaler(GetOutputNumber(pd->tc), milliHz, top);
 			return Timers::GetFrequency(prescaler, top);
 		}
 		if (pd->tcc != TccOutput::none && GetDeviceNumber(pd->tcc) < Timers::NumTccDevices)
 		{
-			const uint32_t prescaler = Timers::ChoosePrescaler((uint32_t)freq, Timers::TccCounterBits[GetDeviceNumber(pd->tcc)], top);
+			const uint32_t prescaler = Timers::ChoosePrescaler(milliHz, Timers::TccCounterBits[GetDeviceNumber(pd->tcc)], top);
 			return Timers::GetFrequency(prescaler, top);
 		}
 	}
@@ -202,6 +202,11 @@ float AnalogOut::GetActualFrequency(Pin pin, PwmFrequency freq) noexcept
 // Setting the frequency of a TC or PWM pin to zero resets it so that the next call to AnalogOut with a non-zero frequency
 // will re-initialise it. The pinMode function relies on this.
 void AnalogOut::Write(Pin pin, float val, PwmFrequency freq) noexcept
+{
+	WriteMilliHz(pin, val, (uint32_t)freq * 1000);
+}
+
+void AnalogOut::WriteMilliHz(Pin pin, float val, uint32_t milliHz) noexcept
 {
 	const PinDescriptionBase * const pd = AppGetPinDescription(pin);
 	if (pd == nullptr || std::isnan(val))
@@ -216,7 +221,7 @@ void AnalogOut::Write(Pin pin, float val, PwmFrequency freq) noexcept
 			const TcOutput tc = pd->tc;
 			if (tc != TcOutput::none)
 			{
-				if (AnalogWriteTc(pin, GetDeviceNumber(tc), GetOutputNumber(tc), GetPeriNumber(tc), val, freq))
+				if (AnalogWriteTc(pin, GetDeviceNumber(tc), GetOutputNumber(tc), GetPeriNumber(tc), val, milliHz))
 				{
 					return;
 				}
@@ -227,7 +232,7 @@ void AnalogOut::Write(Pin pin, float val, PwmFrequency freq) noexcept
 			const TccOutput tcc = pd->tcc;
 			if (tcc != TccOutput::none)
 			{
-				if (AnalogWriteTcc(pin, GetDeviceNumber(tcc), GetOutputNumber(tcc), GetPeriNumber(tcc), val, freq, false))
+				if (AnalogWriteTcc(pin, GetDeviceNumber(tcc), GetOutputNumber(tcc), GetPeriNumber(tcc), val, milliHz, false))
 				{
 					return;
 				}
@@ -260,7 +265,7 @@ void AnalogOut::Beep(Pin pin1, Pin pin2, PwmFrequency freq) noexcept
 		{
 			// Writing to the DRVCTRL and WEXCTRL registers works when the device is not enabled, so do it first
 			SetPinFunction(pin2, GetPeriNumber(pd2->tcc));							// enable the other output pin
-			AnalogWriteTcc(pin1, GetDeviceNumber(tcc), GetOutputNumber(tcc), GetPeriNumber(tcc), 0.5, freq, true);
+			AnalogWriteTcc(pin1, GetDeviceNumber(tcc), GetOutputNumber(tcc), GetPeriNumber(tcc), 0.5, (uint32_t)freq * 1000, true);
 			return;
 		}
 	}

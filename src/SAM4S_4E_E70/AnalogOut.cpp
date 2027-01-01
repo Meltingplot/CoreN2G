@@ -34,13 +34,13 @@ const unsigned int numPwmChannels = 4;
 #endif
 
 // Work out the clock divider (as a power of 2) and the period that give the best resolution on a PWM channel (we have a customer needing 1 in 6000 @ about 10kHz)
-static uint32_t GetPwmPeriod(PwmFrequency freq, uint32_t& clockShift) noexcept
-pre(freq != 0)
+static uint32_t GetPwmPeriod(uint32_t milliHz, uint32_t& clockShift) noexcept
+pre(milliHz != 0)
 {
 	uint32_t clockFreq = SystemPeripheralClock();
 	uint32_t period;
 	clockShift = 0;
-	while ((period = clockFreq/(uint32_t)freq) > 65535 && clockShift <= 12)
+	while ((period = (uint32_t)(((uint64_t)clockFreq * 1000)/milliHz)) > 65535 && clockShift <= 12)
 	{
 		clockFreq >>= 1;
 		++clockShift;
@@ -50,19 +50,19 @@ pre(freq != 0)
 }
 
 static bool PWMEnabled = false;
-static uint16_t PWMChanFreq[numPwmChannels] = {0};
+static uint32_t PWMChanFreq[numPwmChannels] = {0};				// in thousandths of 1Hz
 static uint16_t PWMChanPeriod[numPwmChannels];
 
 // AnalogWrite to a PWM pin
 // Return true if successful, false if we need to fall back to digitalWrite
-static bool AnalogWritePwm(Pin pin, const PinDescriptionBase *_ecv_from _ecv_null const pinDesc, float pwmValue, PwmFrequency freq) noexcept
+static bool AnalogWritePwm(Pin pin, const PinDescriptionBase *_ecv_from _ecv_null const pinDesc, float pwmValue, uint32_t milliHz) noexcept
 pre(0.0 <= pwmValue; pwmValue <= 1.0)
 pre(pinDesc->pwm != PwmOutput::none)
 {
 	const uint32_t chanIndex = GetChannelNumber(pinDesc->pwm);
-	if (freq == 0)
+	if (milliHz == 0)
 	{
-		PWMChanFreq[chanIndex] = freq;
+		PWMChanFreq[chanIndex] = milliHz;
 		return false;
 	}
 
@@ -75,7 +75,7 @@ pre(pinDesc->pwm != PwmOutput::none)
 	const uint32_t chan = chanIndex;								// other supported processors have one PWM controller with 4 or 8 channels
 #endif
 
-	if (PWMChanFreq[chanIndex] != freq)
+	if (PWMChanFreq[chanIndex] != milliHz)
 	{
 		if (!PWMEnabled)
 		{
@@ -97,9 +97,9 @@ pre(pinDesc->pwm != PwmOutput::none)
 		}
 
 		uint32_t clockShift;
-		const uint32_t period = GetPwmPeriod(freq, clockShift);
+		const uint32_t period = GetPwmPeriod(milliHz, clockShift);
 
-		PWMChanFreq[chanIndex] = freq;
+		PWMChanFreq[chanIndex] = milliHz;
 		PWMChanPeriod[chanIndex] = (uint16_t)period;
 		const uint32_t duty = ConvertRange(pwmValue, period);
 
@@ -170,8 +170,8 @@ static const uint8_t channelToId[NumTcChannels] =
 #endif
 };
 
-// Current frequency of each TC channel
-static uint16_t TCChanFreq[NumTcChannels] = {0};
+// Current frequency of each TC channel in thousandths of 1Hz
+static uint32_t TCChanFreq[NumTcChannels] = {0};
 
 static inline void TC_SetCMR_ChannelA(Tc *tc, uint32_t chan, uint32_t v) noexcept
 {
@@ -195,10 +195,10 @@ constexpr uint32_t TcClockDivider = 8;
 #endif
 
 // Get the top count of a TC
-static uint32_t GetTcTop(PwmFrequency freq) noexcept
-pre(freq != 0)
+static uint32_t GetTcTop(uint32_t milliHz) noexcept
+pre(milliHz != 0)
 {
-	const uint32_t top = (SystemPeripheralClock()/TcClockDivider)/(uint32_t)freq;
+	const uint32_t top = (uint32_t)(((uint64_t)(SystemPeripheralClock()/TcClockDivider) * 1000)/milliHz);
 #if SAM4S || SAME70
 	return min<uint32_t>(top, 65535);								// the timer/counters are only 16 bits wide
 #else
@@ -210,25 +210,25 @@ pre(freq != 0)
 // Return true if successful, false if we need to fall back to digitalWrite
 // WARNING: this will screw up big time if you try to use both the A and B outputs of the same timer at different frequencies.
 // The Duet boards use only A outputs, so this is OK.
-static bool AnalogWriteTc(Pin pin, const PinDescriptionBase *_ecv_from _ecv_null const pinDesc, float ulValue, PwmFrequency freq) noexcept
+static bool AnalogWriteTc(Pin pin, const PinDescriptionBase *_ecv_from _ecv_null const pinDesc, float ulValue, uint32_t milliHz) noexcept
 pre(0.0 <= ulValue; ulValue <= 1.0)
 pre(pinDesc->tc != TcOutput::none)
 {
 	const uint32_t chan = (uint32_t)GetDeviceNumber(pinDesc->tc);
-	if (freq == 0)
+	if (milliHz == 0)
 	{
-		TCChanFreq[chan] = freq;
+		TCChanFreq[chan] = milliHz;
 		return false;
 	}
 	else
 	{
 		Tc* const chTC = channelToTC[chan];
 		const uint32_t chNo = channelToChNo[chan];
-		const bool doInit = (TCChanFreq[chan] != freq);
+		const bool doInit = (TCChanFreq[chan] != milliHz);
 
 		if (doInit)
 		{
-			TCChanFreq[chan] = freq;
+			TCChanFreq[chan] = milliHz;
 
 			// Enable the peripheral clock to this timer
 			pmc_enable_periph_clk(channelToId[chan]);
@@ -257,14 +257,14 @@ pre(pinDesc->tc != TcOutput::none)
 							TC_CMR_ASWTRG_SET | TC_CMR_BSWTRG_SET);	// Software trigger will let us set the output high
 #endif
 			// The datasheet doesn't say directly how the period relates to the RC value, but from measurement it seems that we do not need to subtract one from top
-			tc_write_rc(chTC, chNo, GetTcTop(freq));
+			tc_write_rc(chTC, chNo, GetTcTop(milliHz));
 
 			// When using TC channels to do PWM control of heaters with active low outputs on the Duet WiFi, if we don't take precautions
 			// then we get a glitch straight after initialising the channel, because the compare output starts in the low state.
 			// To avoid that, set the output high here if a high PWM was requested.
 			if (ulValue >= 0.5)
 			{
-				TC_WriteCCR(chTC, chan, TC_CCR_SWTRG);
+				TC_WriteCCR(chTC, chNo, TC_CCR_SWTRG);
 			}
 		}
 
@@ -305,21 +305,21 @@ pre(pinDesc->tc != TcOutput::none)
 	return true;
 }
 
-// Return the frequency in Hz that the specified pin really produces when Write is asked for 'freq', or zero if the pin doesn't support PWM
-float AnalogOut::GetActualFrequency(Pin pin, PwmFrequency freq) noexcept
+// Return the frequency in Hz that the specified pin really produces when WriteMilliHz is asked for 'milliHz', or zero if the pin doesn't support PWM
+float AnalogOut::GetActualFrequencyMilliHz(Pin pin, uint32_t milliHz) noexcept
 {
 	const PinDescriptionBase *_ecv_from _ecv_null const pinDesc = AppGetPinDescription(pin);
-	if (pinDesc != nullptr && freq != 0)
+	if (pinDesc != nullptr && milliHz != 0)
 	{
 		if (pinDesc->pwm != PwmOutput::none)
 		{
 			uint32_t clockShift;
-			const uint32_t period = GetPwmPeriod(freq, clockShift);
+			const uint32_t period = GetPwmPeriod(milliHz, clockShift);
 			return (float)(SystemPeripheralClock() >> clockShift)/(float)period;
 		}
 		if (pinDesc->tc != TcOutput::none)
 		{
-			return (float)(SystemPeripheralClock()/TcClockDivider)/(float)GetTcTop(freq);
+			return (float)(SystemPeripheralClock()/TcClockDivider)/(float)GetTcTop(milliHz);
 		}
 	}
 	return 0.0;
@@ -329,6 +329,11 @@ float AnalogOut::GetActualFrequency(Pin pin, PwmFrequency freq) noexcept
 // Setting the frequency of a TC or PWM pin to zero resets it so that the next call to AnalogOut with a non-zero frequency
 // will re-initialise it. The pinMode function relies on this.
 void AnalogOut::Write(Pin pin, float ulValue, PwmFrequency freq) noexcept
+{
+	WriteMilliHz(pin, ulValue, (uint32_t)freq * 1000);
+}
+
+void AnalogOut::WriteMilliHz(Pin pin, float ulValue, uint32_t milliHz) noexcept
 {
 	const PinDescriptionBase *_ecv_from _ecv_null const pinDesc = AppGetPinDescription(pin);
 	if (pinDesc == nullptr || std::isnan(ulValue))
@@ -340,14 +345,14 @@ void AnalogOut::Write(Pin pin, float ulValue, PwmFrequency freq) noexcept
 
 	if (pinDesc->pwm != PwmOutput::none)
 	{
-		if (AnalogWritePwm(pin, pinDesc, ulValue, freq))
+		if (AnalogWritePwm(pin, pinDesc, ulValue, milliHz))
 		{
 			return;
 		}
 	}
 	else if (pinDesc->tc != TcOutput::none)
 	{
-		if (AnalogWriteTc(pin, pinDesc, ulValue, freq))
+		if (AnalogWriteTc(pin, pinDesc, ulValue, milliHz))
 		{
 			return;
 		}

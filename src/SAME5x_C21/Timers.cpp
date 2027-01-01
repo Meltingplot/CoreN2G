@@ -12,14 +12,16 @@ static const unsigned int PrescalerShifts[] = { 0, 1, 2, 3, 4, 6, 8, 10 };		// a
 // Choose the most appropriate TC or TCC prescaler for the PWM frequency we want.
 // Some TCs and TCCs share a clock selection, so we always use the same GCLK
 // 'counterBits' is 16 or 24 but we might also use 8 in future
+// The frequency is in thousandths of 1Hz
 // Return the prescaler register value
-uint32_t Timers::ChoosePrescaler(uint32_t freq, unsigned int counterBits, uint32_t& top) noexcept
+uint32_t Timers::ChoosePrescaler(uint32_t milliHz, unsigned int counterBits, uint32_t& top) noexcept
 {
 	for (uint32_t i = 0; i < ARRAY_SIZE(PrescalerShifts); ++i)
 	{
-		if ((TcGclkFreq >> (PrescalerShifts[i] + counterBits)) <= freq)
+		const uint64_t counterClock = ((uint64_t)TcGclkFreq * 1000) >> PrescalerShifts[i];
+		if ((counterClock >> counterBits) < milliHz)
 		{
-			top = ((TcGclkFreq >> PrescalerShifts[i])/freq) - 1;
+			top = (uint32_t)(counterClock/milliHz) - 1;
 			return i;
 		}
 	}

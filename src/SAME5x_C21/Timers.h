@@ -73,7 +73,8 @@ namespace Timers
 	// Some TCs and TCCs share a clock selection, so we always use the same GCLK
 	// 'counterBits' is 16 or 24 but we might also use 8 in future
 	// Return the prescaler register value and set 'top' to the required TC or TCC TOP value
-	uint32_t ChoosePrescaler(uint32_t freq, unsigned int counterBits, uint32_t& top) noexcept;
+	// The frequency is in thousandths of 1Hz.
+	uint32_t ChoosePrescaler(uint32_t milliHz, unsigned int counterBits, uint32_t& top) noexcept;
 
 	// Return the frequency in Hz that a TC or TCC produces with this prescaler register value and TOP value
 	float GetFrequency(uint32_t prescaler, uint32_t top) noexcept;

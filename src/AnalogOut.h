@@ -19,8 +19,14 @@ namespace AnalogOut
 	extern void Write(Pin pin, float val, PwmFrequency freq = 500) noexcept;
 
 #if SAME70 || SAM4E || SAME5x || SAMC21
-	// Return the frequency in Hz that the specified pin really produces when Write is asked for 'freq', or zero if the pin doesn't support PWM
-	extern float GetActualFrequency(Pin pin, PwmFrequency freq) noexcept;
+	// Write a PWM value with a frequency given in thousandths of 1Hz. Setting the frequency to zero does the same as in Write.
+	extern void WriteMilliHz(Pin pin, float val, uint32_t milliHz) noexcept;
+
+	// Return the frequency in Hz that the specified pin really produces when WriteMilliHz is asked for 'milliHz', or zero if the pin doesn't support PWM
+	extern float GetActualFrequencyMilliHz(Pin pin, uint32_t milliHz) noexcept;
+
+	// The same for a frequency given to Write
+	inline float GetActualFrequency(Pin pin, PwmFrequency freq) noexcept { return GetActualFrequencyMilliHz(pin, (uint32_t)freq * 1000); }
 #endif
 
 #if SAME5x || SAMC21
