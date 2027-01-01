@@ -22,6 +22,19 @@
 
 namespace AnalogOut
 {
+	// Choose the prescaler and the TOP value of a TC. Return the prescaler register value.
+	static uint32_t ChooseTcPrescaler(unsigned int output, PwmFrequency freq, uint32_t& top) noexcept
+	{
+		const uint32_t prescaler = Timers::ChoosePrescaler((uint32_t)freq, 16, top);
+		if (output == 0)
+		{
+			// We need to use CC0 for the compare output, so we can't use it to define TOP. We will get a lower frequency than requested.
+			// TODO see if we can use 8-bit mode instead
+			top = 0xFFFF;
+		}
+		return prescaler;
+	}
+
 	// Write PWM to the specified TC device. 'output' may be 0 or 1.
 	static bool AnalogWriteTc(Pin pin, unsigned int device, unsigned int output, GpioPinFunction peri, float val, PwmFrequency freq) noexcept
 	{
@@ -39,14 +52,7 @@ namespace AnalogOut
 			volatile Tc * const tcdev = Timers::TcDevices[device];
 			if (freq != tcFreq[device])
 			{
-				const uint32_t prescaler = Timers::ChoosePrescaler((uint32_t)freq, 16, tcTop[device]);
-				if (output == 0)
-				{
-					// We need to use CC0 for the compare output, so we can't use it to define TOP. We will get a lower frequency than requested.
-					// TODO see if we can use 8-bit mode instead
-					tcTop[device] = 0xFFFF;
-				}
-
+				const uint32_t prescaler = ChooseTcPrescaler(output, freq, tcTop[device]);
 				const uint32_t cc = Timers::ConvertRange(val, tcTop[device]);
 
 				if (tcFreq[device] == 0)
@@ -169,6 +175,27 @@ namespace AnalogOut
 void AnalogOut::Init() noexcept
 {
 	// Nothing to do yet
+}
+
+// Return the frequency in Hz that the specified pin really produces when Write is asked for 'freq', or zero if the pin doesn't support PWM
+float AnalogOut::GetActualFrequency(Pin pin, PwmFrequency freq) noexcept
+{
+	const PinDescriptionBase * const pd = AppGetPinDescription(pin);
+	if (pd != nullptr && freq != 0)
+	{
+		uint32_t top;
+		if (pd->tc != TcOutput::none && GetDeviceNumber(pd->tc) < Timers::NumTcDevices)
+		{
+			const uint32_t prescaler = ChooseTcPrescaler(GetOutputNumber(pd->tc), freq, top);
+			return Timers::GetFrequency(prescaler, top);
+		}
+		if (pd->tcc != TccOutput::none && GetDeviceNumber(pd->tcc) < Timers::NumTccDevices)
+		{
+			const uint32_t prescaler = Timers::ChoosePrescaler((uint32_t)freq, Timers::TccCounterBits[GetDeviceNumber(pd->tcc)], top);
+			return Timers::GetFrequency(prescaler, top);
+		}
+	}
+	return 0.0;
 }
 
 // Analog write to DAC, PWM, TC or plain output pin
